@@ -90,12 +90,19 @@ jobs:
         run: |
           cmake --preset linux-release -DMITCAD_RENDER_REQUIRED_DEVICES=CPU \
             -DMITCAD_TRIAL_IDENTITY=OFF -DMITCAD_BROWSER_COMPONENT=OFF \
+            -DCMAKE_JOB_POOLS=link=1 -DCMAKE_JOB_POOL_LINK=link \
             -DMITCAD_APPIMAGE_TOOLS="$HOME/appimage-tools"
-      - name: Build
-        run: cmake --build --preset linux-release -- -j 4
-      - name: AppImage
+      - name: Swap and a memory record
         run: |
-          cmake --build --preset linux-release --target appimage
+          sudo fallocate -l 16G /mnt/mitcad-swap && sudo chmod 600 /mnt/mitcad-swap
+          sudo mkswap /mnt/mitcad-swap && sudo swapon /mnt/mitcad-swap; free -m
+      # Only what the package holds, none of the test programs: the runner
+      # was shut down while four of them were being linked at once.
+      - name: Build the package
+        run: |
+          ( while sleep 60; do echo "MEM $(date +%T) $(free -m | awk '/Mem/{print "used " $3 " avail " $7} /Swap/{print "swap " $3}' | xargs)"; done ) &
+          trap "kill $!" EXIT
+          cmake --build --preset linux-release --target appimage -- -j 4
           ls -l build/linux-release/*.AppImage
           df -h /
       - uses: actions/upload-artifact@v4
@@ -108,5 +115,6 @@ jobs:
         continue-on-error: true
         timeout-minutes: 30
         run: |
+          cmake --build --preset linux-release --target cargo-build_mitcad-release
           tools/appimage-test.sh build/linux-release/Mitcad-*-aarch64.AppImage \
             build/linux-release/app/mitcad build/linux-release/core/mitcad-release
