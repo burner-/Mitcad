@@ -98,6 +98,34 @@ jobs:
           sudo mkswap /mnt/mitcad-swap && sudo swapon /mnt/mitcad-swap; free -m
       # Only what the package holds, none of the test programs: the runner
       # was shut down while four of them were being linked at once.
+      # The mold-linked application of run 52335103462 kept its debug
+      # information (1.3 GB package): the strip step's check runs without a
+      # pipe, records what the old check said, and nothing may be left.
+      - name: The strip step, recorded
+        run: |
+          python3 - packaging/linux/make-appimage.sh <<'PY'
+          import sys
+          p = sys.argv[1]; s = open(p).read()
+          old = """ && readelf -S "$file" | grep -q ' \\.symtab '; then
+              strip --strip-unneeded "$file"
+            fi
+          """
+          new = """; then
+              set +e; readelf -S "$file" | grep -q ' \\.symtab '; was="${PIPESTATUS[*]}"; set -e
+              sections=$(readelf -S "$file")
+              case $sections in *" .symtab "*)
+                echo "STRIP $was $(stat -c %s "$file") $file"
+                strip --strip-unneeded "$file"
+                sections=$(readelf -S "$file")
+                case $sections in *" .symtab "* | *" .debug_info "*) echo "STRIP LEFT $file" >&2; exit 1 ;; esac ;;
+              esac
+            fi
+          """
+          import textwrap
+          old = old.replace("\n    ", "\n    "); assert s.count(old) == 1, "the strip loop has changed"
+          open(p, "w").write(s.replace(old, new))
+          PY
+          bash -n packaging/linux/make-appimage.sh; git diff
       - name: Build the package
         run: |
           ( while sleep 60; do echo "MEM $(date +%T) $(free -m | awk '/Mem/{print "used " $3 " avail " $7} /Swap/{print "swap " $3}' | xargs)"; done ) &
