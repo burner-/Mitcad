@@ -90,7 +90,7 @@ jobs:
         run: |
           cmake --preset linux-release -DMITCAD_RENDER_REQUIRED_DEVICES=CPU \
             -DMITCAD_TRIAL_IDENTITY=OFF -DMITCAD_BROWSER_COMPONENT=OFF \
-            -DCMAKE_JOB_POOLS=link=1 -DCMAKE_JOB_POOL_LINK=link \
+            -DMITCAD_CXX_LINKER=mold -DCMAKE_JOB_POOLS=link=1 -DCMAKE_JOB_POOL_LINK=link \
             -DMITCAD_APPIMAGE_TOOLS="$HOME/appimage-tools"
       - name: Swap and a memory record
         run: |
@@ -102,7 +102,15 @@ jobs:
         run: |
           ( while sleep 60; do echo "MEM $(date +%T) $(free -m | awk '/Mem/{print "used " $3 " avail " $7} /Swap/{print "swap " $3}' | xargs)"; done ) &
           trap "kill $!" EXIT
-          cmake --build --preset linux-release --target appimage -- -j 4
+          # GNU ld spent 57 minutes on the application and then failed: calls
+          # out of the 128 MB range of an AArch64 branch (R_AARCH64_CALL26).
+          cmake --build --preset linux-release --target appimage -- -j 4 || {
+            echo "== mold failed, trying lld"
+            sudo apt-get install -y -qq lld
+            cmake --preset linux-release -DMITCAD_CXX_LINKER= -DCMAKE_LINKER_TYPE=LLD
+            cmake --build --preset linux-release --target appimage -- -j 4
+          }
+          size -A build/linux-release/app/mitcad | sort -k2 -n -r | head -12
           ls -l build/linux-release/*.AppImage
           df -h /
       - uses: actions/upload-artifact@v4
