@@ -1,0 +1,66 @@
+# SPDX-License-Identifier: MIT
+# Trial: why the mold-linked AppImage keeps its debug information, and the
+# package made again without it (no build; the artifact of an earlier run).
+name: trial-release-strip
+on:
+  push:
+    branches: [trial-release-strip]
+permissions:
+  contents: read
+  actions: read
+defaults:
+  run:
+    shell: bash
+jobs:
+  strip:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: appimage-linux-arm64
+          run-id: 52335103462
+          github-token: ${{ github.token }}
+          path: in
+      - name: Unpack
+        run: |
+          chmod +x in/*.AppImage
+          in/*.AppImage --appimage-extract > /dev/null
+          du -sh squashfs-root; find squashfs-root -type f -printf '%s %p\n' | sort -rn | head -12
+      - name: The script's check, twenty times
+        run: |
+          f=squashfs-root/usr/bin/mitcad
+          readelf -SW "$f" | grep -E '^ +\[' | cut -c1-60
+          set +e; set -o pipefail; ok=0
+          for i in $(seq 20); do readelf -S "$f" | grep -q ' \.symtab ' && ok=$((ok+1)); done
+          readelf -S "$f" | grep -q ' \.symtab '; echo "pipe status: ${PIPESTATUS[*]}"
+          echo "with pipefail the check says yes $ok of 20 times"
+          set +o pipefail; ok=0
+          for i in $(seq 20); do readelf -S "$f" | grep -q ' \.symtab ' && ok=$((ok+1)); done
+          echo "without pipefail $ok of 20 times"
+      - name: Strip and package
+        run: |
+          sudo bash tools/dev-env/install-packages.sh > /dev/null
+          find squashfs-root/usr -type f -print0 | while IFS= read -r -d '' f; do
+            if [ "$(head -c 4 "$f" | od -An -c | tr -d ' ')" = '177ELF' ]; then
+              if grep -c ' \.symtab ' <(readelf -S "$f") > /dev/null; then echo "strip $f"; strip --strip-unneeded "$f"; fi
+            fi
+          done
+          tools/dev-env/install-appimage-tools.sh
+          ls -l ~/appimage-tools; ls -l squashfs-root/usr/bin
+          export PATH="$HOME/appimage-tools:$PATH"
+          tool=$(find ~/appimage-tools -name 'appimagetool*' \( -type f -o -type l \) | head -1)
+          rt=$(find ~/appimage-tools -name 'runtime*' -type f | head -1)
+          mkdir -p out
+          ARCH=aarch64 APPIMAGE_EXTRACT_AND_RUN=1 "$tool" --no-appstream --runtime-file "$rt" squashfs-root out/Mitcad-0.97.0-aarch64.AppImage
+          ls -l out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: appimage-linux-arm64-stripped
+          path: out/*.AppImage
+          retention-days: 14
+          compression-level: 0
+      - name: The package's own check (recorded only)
+        continue-on-error: true
+        run: tools/appimage-test.sh out/Mitcad-0.97.0-aarch64.AppImage
