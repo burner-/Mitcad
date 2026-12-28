@@ -28,17 +28,27 @@ jobs:
           chmod +x in/*.AppImage
           in/*.AppImage --appimage-extract > /dev/null
           du -sh squashfs-root; find squashfs-root -type f -printf '%s %p\n' | sort -rn | head -12
-      - name: The script's check, twenty times
+      - name: The script's check, many times
         run: |
+          set +e; set -o pipefail
+          for f in squashfs-root/usr/bin/mitcad in/*.AppImage; do
+            readelf -S "$f" > r.txt
+            echo "$f: output $(wc -c < r.txt) bytes, .symtab at byte $(grep -abo ' \.symtab ' r.txt | head -1 | cut -d: -f1) (a pipe is written 4096 at a time)"
+          done
           f=squashfs-root/usr/bin/mitcad
-          readelf -SW "$f" | grep -E '^ +\[' | cut -c1-60
-          set +e; set -o pipefail; ok=0
-          for i in $(seq 20); do readelf -S "$f" | grep -q ' \.symtab ' && ok=$((ok+1)); done
-          readelf -S "$f" | grep -q ' \.symtab '; echo "pipe status: ${PIPESTATUS[*]}"
-          echo "with pipefail the check says yes $ok of 20 times"
-          set +o pipefail; ok=0
-          for i in $(seq 20); do readelf -S "$f" | grep -q ' \.symtab ' && ok=$((ok+1)); done
-          echo "without pipefail $ok of 20 times"
+          try() {
+            local yes=0 pipe=0 other=0 s
+            for i in $(seq 1500); do
+              readelf -S "$f" | grep -q ' \.symtab '; s="${PIPESTATUS[*]}"
+              case $s in "0 0") yes=$((yes+1));; "141 0") pipe=$((pipe+1));; *) other=$((other+1)); echo "other: $s";; esac
+            done
+            echo "$1: yes $yes, readelf killed by SIGPIPE (the check says no) $pipe, other $other"
+          }
+          try idle
+          for i in 1 2 3 4 5 6 7 8; do ( while :; do :; done ) & done
+          try loaded
+          kill $(jobs -p)
+          true
       - name: Strip and package
         run: |
           sudo bash tools/dev-env/install-packages.sh > /dev/null
@@ -48,12 +58,10 @@ jobs:
             fi
           done
           tools/dev-env/install-appimage-tools.sh
-          ls -l ~/appimage-tools; ls -l squashfs-root/usr/bin
-          export PATH="$HOME/appimage-tools:$PATH"
-          tool=$(find ~/appimage-tools -name 'appimagetool*' \( -type f -o -type l \) | head -1)
-          rt=$(find ~/appimage-tools -name 'runtime*' -type f | head -1)
+          ls -l squashfs-root/usr/bin
+          export PATH="$HOME/appimage-tools/bin:$PATH"
           mkdir -p out
-          ARCH=aarch64 APPIMAGE_EXTRACT_AND_RUN=1 "$tool" --no-appstream --runtime-file "$rt" squashfs-root out/Mitcad-0.97.0-aarch64.AppImage
+          ARCH=aarch64 appimagetool --no-appstream --runtime-file "$HOME/appimage-tools/runtime-aarch64" squashfs-root out/Mitcad-0.97.0-aarch64.AppImage
           ls -l out
       - uses: actions/upload-artifact@v4
         with:
