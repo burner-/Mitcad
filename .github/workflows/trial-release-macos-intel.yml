@@ -13,7 +13,7 @@ permissions:
   actions: read
 
 env:
-  DEPS_RUN: "52288851568"
+  DEPS_RUN: "52515320530"
 
 defaults:
   run:
@@ -41,12 +41,21 @@ jobs:
       - name: Binary cache of the earlier run
         uses: actions/download-artifact@v4
         with:
-          name: vcpkg-x64-osx-dynamic
+          name: vcpkg-x64-osx-dynamic-this-run
           path: ${{ runner.temp }}/vcpkg-cache
           run-id: ${{ env.DEPS_RUN }}
           github-token: ${{ github.token }}
       - name: Libraries that changed
         run: tools/ci-macos-intel.sh run vcpkg 320 tools/ci-macos-intel.sh vcpkg
+      - name: Cycles and Open Image Denoise (CPU)
+        run: tools/ci-macos-intel.sh run render-deps 120 tools/ci-macos-intel.sh render
+      - name: Keep the render libraries
+        uses: actions/upload-artifact@v4
+        with:
+          name: render-deps-x86_64
+          path: ${{ runner.temp }}/render-deps-x86_64.tar.gz
+          overwrite: true
+          retention-days: 14
       - name: Keep the libraries
         if: always()
         uses: actions/upload-artifact@v4
@@ -99,8 +108,6 @@ jobs:
         with:
           name: render-deps-x86_64
           path: ${{ runner.temp }}
-          run-id: ${{ env.DEPS_RUN }}
-          github-token: ${{ github.token }}
       - name: Unpack the render libraries
         run: tools/ci-macos-intel.sh unpack-render
       - name: Build the application only
@@ -171,8 +178,6 @@ jobs:
         with:
           name: render-deps-x86_64
           path: ${{ runner.temp }}
-          run-id: ${{ env.DEPS_RUN }}
-          github-token: ${{ github.token }}
       - name: Unpack the render libraries
         run: tools/ci-macos-intel.sh unpack-render
       - name: Build the application only
