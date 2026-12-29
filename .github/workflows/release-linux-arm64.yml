@@ -37,7 +37,8 @@ defaults:
 
 jobs:
   version:
-    if: github.repository == 'burner-/Mitcad'
+    # The server too: another one may read .github/workflows as well
+    if: github.server_url == 'https://github.com' && github.repository == 'burner-/Mitcad'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
@@ -46,12 +47,12 @@ jobs:
       - uses: actions/checkout@v4
       - name: The release of this commit
         id: tag
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
           version=$(sed -nE 's/^  VERSION ([0-9]+\.[0-9]+\.[0-9]+)$/\1/p' CMakeLists.txt | head -1)
           [ -n "$version" ] || { echo "CMakeLists.txt has no version X.Y.Z" >&2; exit 1; }
-          tagged=$(gh api "repos/$GITHUB_REPOSITORY/commits/v$version" --jq .sha 2> /dev/null) || tagged=""
+          # An annotated tag's commit (^{}) comes after the tag itself; no
+          # answer from the server fails the job
+          tagged=$(git ls-remote origin "refs/tags/v$version" "refs/tags/v$version^{}" | tail -1 | cut -f1)
           if [ "$tagged" = "$GITHUB_SHA" ]; then
             echo "tag=v$version" >> "$GITHUB_OUTPUT"
             echo "Release v$version"
@@ -84,9 +85,11 @@ jobs:
             /home/runner/mitcad-render-deps/build/cycles/bin
             /home/runner/mitcad-render-deps/build/cycles/compile_commands.json
             /home/runner/.cargo/bin/cargo-deny
-          key: deps-linux-arm64-${{ github.run_id }}
+          key: &deps_key deps-linux-arm64-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: deps-linux-arm64-
       - name: Toolchain, vcpkg libraries and render libraries
+        # Ends before the job does, so that what is ready is saved
+        timeout-minutes: 310
         run: |
           tools/dev-env/setup-user.sh || { tail -60 ~/mitcad-render-deps/*.log; exit 1; }
           df -h /
@@ -96,7 +99,7 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: *deps_paths
-          key: deps-linux-arm64-${{ github.run_id }}
+          key: *deps_key
 
   app:
     needs: deps
@@ -109,7 +112,9 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: *deps_paths
-          key: deps-linux-arm64-${{ github.run_id }}
+          key: *deps_key
+          # When only this job runs again: what an earlier attempt saved
+          restore-keys: deps-linux-arm64-${{ github.run_id }}-
           fail-on-cache-miss: true
       - name: Toolchain
         run: |
