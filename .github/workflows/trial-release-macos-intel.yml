@@ -1,0 +1,212 @@
+# SPDX-License-Identifier: MIT
+# Trial: the released Intel Mac app and its disk image only (no test programs),
+# from the libraries an earlier run of macos-intel.yml made. The Rust core has a
+# job of its own (it alone took 3 h 50 min); the app job takes it from sccache.
+name: Trial release macOS Intel
+
+on:
+  push:
+    branches: [trial-release-macos-intel]
+
+permissions:
+  contents: read
+  actions: read
+
+env:
+  DEPS_RUN: "52288851568"
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  libs:
+    runs-on: macos-26-intel
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v4
+      - name: Toolchain cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.local
+            ~/.cargo
+            ~/.rustup
+            ~/Qt
+            ~/vcpkg
+            ~/tools/aqt
+          key: macos-intel-toolchain-${{ hashFiles('tools/dev-env/versions.sh', 'tools/dev-env/setup-macos.sh', 'rust-toolchain.toml') }}
+      - name: Toolchain
+        run: tools/ci-macos-intel.sh run toolchain 75 tools/dev-env/setup-macos.sh --toolchain-only
+      - name: Binary cache of the earlier run
+        uses: actions/download-artifact@v4
+        with:
+          name: vcpkg-x64-osx-dynamic
+          path: ${{ runner.temp }}/vcpkg-cache
+          run-id: ${{ env.DEPS_RUN }}
+          github-token: ${{ github.token }}
+      - name: Libraries that changed
+        run: tools/ci-macos-intel.sh run vcpkg 320 tools/ci-macos-intel.sh vcpkg
+      - name: Keep the libraries
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: vcpkg-x64-osx-dynamic-this-run
+          path: ${{ runner.temp }}/vcpkg-cache
+          include-hidden-files: true
+          overwrite: true
+          retention-days: 14
+      - name: Measurements
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: limits-libs-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/mitcad-ci-logs
+          retention-days: 30
+
+  rust:
+    needs: libs
+    runs-on: macos-26-intel
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v4
+      - name: Toolchain cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.local
+            ~/.cargo
+            ~/.rustup
+            ~/Qt
+            ~/vcpkg
+            ~/tools/aqt
+          key: macos-intel-toolchain-${{ hashFiles('tools/dev-env/versions.sh', 'tools/dev-env/setup-macos.sh', 'rust-toolchain.toml') }}
+      - name: Toolchain
+        run: tools/ci-macos-intel.sh run toolchain 75 tools/dev-env/setup-macos.sh --toolchain-only
+      - name: Rust compiler cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/Library/Caches/Mozilla.sccache
+          key: macos-intel-sccache-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: macos-intel-sccache-
+      - name: Binary cache
+        uses: actions/download-artifact@v4
+        with:
+          name: vcpkg-x64-osx-dynamic-this-run
+          path: ${{ runner.temp }}/vcpkg-cache
+      - name: Render libraries
+        uses: actions/download-artifact@v4
+        with:
+          name: render-deps-x86_64
+          path: ${{ runner.temp }}
+          run-id: ${{ env.DEPS_RUN }}
+          github-token: ${{ github.token }}
+      - name: Unpack the render libraries
+        run: tools/ci-macos-intel.sh unpack-render
+      - name: Build the application only
+        run: |
+          sed -i '' 's|^  cmake --build --preset "\$preset"$|& --target mitcad|' tools/ci-macos-intel.sh
+          grep -n -- '--target mitcad' tools/ci-macos-intel.sh
+      - name: Configure
+        run: tools/ci-macos-intel.sh run app-configure 60 tools/ci-macos-intel.sh configure
+      - name: The Rust core
+        run: |
+          ( while sleep 600; do ls ~/Library/Caches/Mozilla.sccache | wc -l; du -sh ~/Library/Caches/Mozilla.sccache; done ) &
+          trap "kill $!" EXIT
+          . tools/dev-env/versions.sh
+          export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
+          tools/ci-macos-intel.sh run rust 320 cmake --build --preset macos-x64-release --target cargo-build_mitcad_ffi cargo-build_mitcad_thumbnailer_capi
+      - name: Save the Rust compiler cache
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: ~/Library/Caches/Mozilla.sccache
+          key: macos-intel-sccache-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Measurements
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: limits-rust-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/mitcad-ci-logs
+          retention-days: 30
+
+  app:
+    needs: rust
+    runs-on: macos-26-intel
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v4
+      - name: Toolchain cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.local
+            ~/.cargo
+            ~/.rustup
+            ~/Qt
+            ~/vcpkg
+            ~/tools/aqt
+          key: macos-intel-toolchain-${{ hashFiles('tools/dev-env/versions.sh', 'tools/dev-env/setup-macos.sh', 'rust-toolchain.toml') }}
+      - name: Toolchain
+        run: tools/ci-macos-intel.sh run toolchain 75 tools/dev-env/setup-macos.sh --toolchain-only
+      - name: Compiler cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/Library/Caches/ccache
+          key: macos-intel-ccache-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: macos-intel-ccache-
+      - name: Rust compiler cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/Library/Caches/Mozilla.sccache
+          key: macos-intel-sccache-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: macos-intel-sccache-
+      - name: Binary cache
+        uses: actions/download-artifact@v4
+        with:
+          name: vcpkg-x64-osx-dynamic-this-run
+          path: ${{ runner.temp }}/vcpkg-cache
+      - name: Render libraries
+        uses: actions/download-artifact@v4
+        with:
+          name: render-deps-x86_64
+          path: ${{ runner.temp }}
+          run-id: ${{ env.DEPS_RUN }}
+          github-token: ${{ github.token }}
+      - name: Unpack the render libraries
+        run: tools/ci-macos-intel.sh unpack-render
+      - name: Build the application only
+        run: |
+          sed -i '' 's|^  cmake --build --preset "\$preset"$|& --target mitcad|' tools/ci-macos-intel.sh
+          grep -n -- '--target mitcad' tools/ci-macos-intel.sh
+      - name: Configure
+        run: tools/ci-macos-intel.sh run app-configure 60 tools/ci-macos-intel.sh configure
+      - name: Build
+        run: |
+          log=$RUNNER_TEMP/mitcad-ci-logs/app-build.log
+          ( while sleep 300; do echo "$(date +%H:%M) $(grep -oE '^\[[0-9]+/[0-9]+\]' "$log" | tail -1)"; done ) &
+          tools/ci-macos-intel.sh run app-build 310 tools/ci-macos-intel.sh build
+      - name: Save the compiler cache
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: ~/Library/Caches/ccache
+          key: macos-intel-ccache-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Disk image
+        run: |
+          tools/ci-macos-intel.sh run package 30 tools/ci-macos-intel.sh package
+          ls -l "$RUNNER_TEMP/package"/*.dmg
+          tail -25 "$RUNNER_TEMP/mitcad-ci-logs/package.log"
+      - name: The Intel disk image
+        uses: actions/upload-artifact@v4
+        with:
+          name: mitcad-macos-x64
+          path: ${{ runner.temp }}/package/*-macos-x64.dmg
+          retention-days: 7
+      - name: Measurements
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: limits-app-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/mitcad-ci-logs
+          retention-days: 30
