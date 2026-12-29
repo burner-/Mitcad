@@ -130,11 +130,12 @@ jobs:
           sudo mkswap /mnt/mitcad-swap && sudo swapon /mnt/mitcad-swap
       - name: Configure
         # mold: GNU ld cannot link the application (calls beyond the 128 MB
-        # range of an AArch64 branch). One link at a time: the runner has 16 GB.
+        # range of an AArch64 branch). One link with the Rust library at a time:
+        # the runner has 16 GB.
         run: |
           cmake --preset linux-release -DMITCAD_RENDER_REQUIRED_DEVICES=CPU \
             -DMITCAD_TRIAL_IDENTITY=OFF -DMITCAD_BROWSER_COMPONENT=OFF \
-            -DMITCAD_CXX_LINKER=mold -DCMAKE_JOB_POOLS=link=1 -DCMAKE_JOB_POOL_LINK=link \
+            -DMITCAD_CXX_LINKER=mold -DMITCAD_RUST_LINK_JOBS=1 \
             -DMITCAD_APPIMAGE_TOOLS="$HOME/appimage-tools"
       - name: Build the package
         # Only what the package holds, none of the test programs. The memory
